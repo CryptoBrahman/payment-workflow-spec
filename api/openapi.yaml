@@ -1,0 +1,316 @@
+openapi: 3.0.3
+info:
+  title: Payments API
+  version: 0.5.0
+  description: Training contract for a card payment with 3DS. Not a real system.
+security:
+  - bearerAuth: []
+paths:
+  /payments:
+    post:
+      operationId: createPayment
+      summary: Create a payment
+      description: >-
+        A repeated request with the same Idempotency-Key and the same body
+        returns the original payment and does not charge the customer again.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PaymentRequest' }
+      responses:
+        '201':
+          description: Payment created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Payment' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/KeyConflict' }
+        '422':
+          description: A business rule was violated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              examples:
+                currency:
+                  value: { code: UNSUPPORTED_CURRENCY, message: Currency is not supported }
+                activePayment:
+                  value: { code: ORDER_HAS_ACTIVE_PAYMENT, message: The order already has an active or successful payment }
+  /payments/{paymentId}/capture:
+    post:
+      operationId: capturePayment
+      summary: Capture funds held by a PREAUTH payment, fully or partially
+      description: >-
+        Allowed only while the payment is AUTHORIZED. After a partial capture
+        the process reverses the rest of the hold.
+      parameters:
+        - $ref: '#/components/parameters/PaymentId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AmountRequest' }
+      responses:
+        '202':
+          description: Capture accepted. Read the result with GET /payments/{paymentId}
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/KeyConflict' }
+        '422': { $ref: '#/components/responses/HoldRuleViolation' }
+  /payments/{paymentId}/reversal:
+    post:
+      operationId: reversePayment
+      summary: Release funds held by a PREAUTH payment, fully or partially
+      description: >-
+        Allowed only while the payment is AUTHORIZED. After a capture use
+        POST /refunds. A partial reversal keeps the payment AUTHORIZED.
+      parameters:
+        - $ref: '#/components/parameters/PaymentId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AmountRequest' }
+      responses:
+        '202':
+          description: Reversal accepted. Read the result with GET /payments/{paymentId}
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/KeyConflict' }
+        '422': { $ref: '#/components/responses/HoldRuleViolation' }
+  /payments/{paymentId}/3ds-return:
+    post:
+      operationId: notifyThreeDsReturn
+      summary: Tell the process that the customer is back from the 3DS page
+      description: >-
+        Starts an immediate status check with the provider. The return itself
+        does not prove the payment. Repeated calls are safe.
+      parameters:
+        - $ref: '#/components/parameters/PaymentId'
+      responses:
+        '202':
+          description: Check started. Read the result with GET /payments/{paymentId}
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /payments/{paymentId}:
+    get:
+      operationId: getPayment
+      summary: Get the current payment status
+      parameters:
+        - $ref: '#/components/parameters/PaymentId'
+      responses:
+        '200':
+          description: Current payment
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Payment' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /refunds:
+    post:
+      operationId: createRefund
+      summary: Refund a completed payment, fully or partially
+      description: >-
+        Successful, reserved and new refunds together cannot exceed capturedAmount. A repeated
+        request with the same Idempotency-Key and the same body returns the
+        original refund. The currency is always the payment currency.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RefundRequest' }
+      responses:
+        '201':
+          description: Refund accepted and is being processed
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Refund' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/KeyConflict' }
+        '422':
+          description: A business rule was violated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              examples:
+                notFound:
+                  value: { code: PAYMENT_NOT_FOUND, message: Payment does not exist }
+                notRefundable:
+                  value: { code: PAYMENT_NOT_REFUNDABLE, message: Payment status is not COMPLETED }
+                tooMuch:
+                  value: { code: REFUND_AMOUNT_EXCEEDED, message: Amount is higher than the remaining 450 }
+  /refunds/{refundId}:
+    get:
+      operationId: getRefund
+      summary: Get the current refund status
+      parameters:
+        - name: refundId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Current refund
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Refund' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+components:
+  parameters:
+    PaymentId:
+      name: paymentId
+      in: path
+      required: true
+      schema: { type: string }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: { type: string, format: uuid }
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: >-
+        The token defines the role and the owner. A payment page token works
+        for one payment only. A seller token works for the payments of that
+        seller only. See docs/srs.md, section 10.
+  responses:
+    BadRequest:
+      description: Invalid or missing field
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Unauthorized:
+      description: Missing or invalid token
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    KeyConflict:
+      description: The same Idempotency-Key was used with a different body
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    HoldRuleViolation:
+      description: The hold does not allow this operation
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          examples:
+            notAuthorized:
+              value: { code: PAYMENT_NOT_AUTHORIZED, message: Payment status is not AUTHORIZED }
+            tooMuch:
+              value: { code: HOLD_AMOUNT_EXCEEDED, message: Amount is higher than the current hold }
+    NotFound:
+      description: Resource not found or belongs to another seller or buyer
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+  schemas:
+    PaymentRequest:
+      type: object
+      required: [orderId, amount, currency, paymentToken]
+      properties:
+        orderId: { type: string, example: order-1001 }
+        amount: { type: integer, minimum: 1, description: Amount in minor units, example: 1050 }
+        currency: { type: string, pattern: '^[A-Z]{3}$', example: EUR }
+        paymentToken:
+          type: string
+          description: One-time card token issued by the provider. The card number never reaches this API
+        paymentType: { $ref: '#/components/schemas/PaymentType' }
+    Payment:
+      type: object
+      required: [id, orderId, paymentType, status, amount, currency]
+      properties:
+        id: { type: string, example: pay-701 }
+        orderId: { type: string, example: order-1001 }
+        status: { $ref: '#/components/schemas/PaymentStatus' }
+        amount: { type: integer, example: 1050 }
+        currency: { type: string, example: EUR }
+        paymentType: { $ref: '#/components/schemas/PaymentType' }
+        authorizedAmount:
+          type: integer
+          default: 0
+          description: Current hold in minor units. Used only for PREAUTH
+        capturedAmount:
+          type: integer
+          default: 0
+          description: Captured amount in minor units
+        refundedAmount:
+          type: integer
+          default: 0
+          description: Sum of successful refunds in minor units
+        redirectUrl:
+          type: string
+          format: uri
+          description: 3DS page. Present only when the status is PENDING_3DS
+    PaymentType:
+      type: string
+      description: AUTH charges the card at once. PREAUTH holds the funds until the seller captures or reverses them
+      enum: [AUTH, PREAUTH]
+      default: AUTH
+    AmountRequest:
+      type: object
+      required: [amount]
+      properties:
+        amount: { type: integer, minimum: 1, description: Amount in minor units, example: 700 }
+    PaymentStatus:
+      type: string
+      description: See diagrams/states.md
+      enum:
+        - CREATED
+        - PENDING_3DS
+        - PROCESSING
+        - AUTHORIZED
+        - CAPTURED
+        - COMPLETED
+        - REJECTED
+        - DECLINED
+        - FAILED
+        - CANCELLED
+        - EXPIRED
+        - RETURN_PENDING
+        - REVERSED
+        - REFUNDED
+        - MANUAL_REVIEW
+    RefundRequest:
+      type: object
+      required: [paymentId, amount]
+      properties:
+        paymentId: { type: string, example: pay-701 }
+        amount: { type: integer, minimum: 1, description: Amount in minor units, example: 500 }
+        reason: { type: string, maxLength: 255 }
+    Refund:
+      type: object
+      required: [id, paymentId, amount, status]
+      properties:
+        id: { type: string, example: ref-15 }
+        paymentId: { type: string, example: pay-701 }
+        amount: { type: integer, example: 500 }
+        status: { $ref: '#/components/schemas/RefundStatus' }
+        reason: { type: string }
+    RefundStatus:
+      type: string
+      description: >-
+        MANUAL_REVIEW waits for a payment manager. FAILED and REJECTED release
+        the reserved amount, so the seller can try again.
+      enum: [MANUAL_REVIEW, PENDING, SUCCEEDED, FAILED, REJECTED]
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string, example: UNSUPPORTED_CURRENCY }
+        message: { type: string }
+        traceId: { type: string, description: Helps to find the request in logs }
